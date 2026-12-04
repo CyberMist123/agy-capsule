@@ -19,8 +19,10 @@ import { createCloudTelemetryStore } from './cloud_telemetry.mjs';
 import { createUsageHistory } from './usage_history.mjs';
 import { CURRENT_VERSION, RELEASES_URL, VERSION_ROUTE, createVersionChecker } from './version_check.mjs';
 import { createPluginUpdater, UPDATE_ROUTE } from './version_update.mjs';
+import { createHeartbeatBridge } from './heartbeat_bridge.mjs';
 
 const settingsStore = createSettingsStore();
+const heartbeatBridge = createHeartbeatBridge();
 const checkVersion = createVersionChecker({ getPrefs: () => settingsStore.read() });
 const updatePlugin = createPluginUpdater({ sidecarDirectory: dirname(fileURLToPath(import.meta.url)), checkVersion });
 const cloudTelemetryStore = createCloudTelemetryStore();
@@ -201,6 +203,7 @@ async function readSelectedConversation(convId, allowLatest, subagentOnly = fals
   touchActiveConversation(basename(dbPath, '.db'));
 
   const snapshot = conversationCache.read(dbPath, prefs.showTurnMetrics);
+  const heartbeat = subagentOnly ? null : heartbeatBridge.view(basename(dbPath, '.db'), snapshot?.contextTokens);
   // 'side': a full conversation shown in a side chat tab. Render it through the
   // child-strip path, mounted inside the native footer (native model picker stays).
   const side = subagentOnly === 'side';
@@ -220,6 +223,7 @@ async function readSelectedConversation(convId, allowLatest, subagentOnly = fals
     ...snapshot,
     ...(showEstimate && { contextEstimate: estimate }),
     ...(side && { subagent: { model: '', side: true } }),
+    ...(heartbeat && { heartbeat }),
     prefs,
     ...(subagentOnly && !side ? NO_QUOTA : await fetchQuota()),
   };
@@ -299,6 +303,7 @@ if (isMain && (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_SID
     onCloudTelemetry: rememberCloudTelemetry,
     onStatus: state => cdpNotice.observe(state),
     onEffortSettingsPatch: patch => settingsStore.update(patch),
+    onHeartbeatCommand: cmd => heartbeatBridge.command(cmd),
     sideChatEnabled: () => settingsStore.read().showSideChatCapsules === true,
   });
   let stopping = false;

@@ -198,11 +198,11 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
   if (host.getAttribute('translate') !== 'no') host.setAttribute('translate', 'no');
 
   // Upgrade or initialize DOM structure in-place
-  if (root.getAttribute('data-deck-ver') !== '143') {
+  if (root.getAttribute('data-deck-ver') !== '143-hb4') {
     release(root);
     root._pinnedGroup = null;
     root.removeAttribute('data-pinned');
-    root.setAttribute('data-deck-ver', '143');
+    root.setAttribute('data-deck-ver', '143-hb4');
     root._speedActivity = null;
     root._motionPrev = null;
     root.style.cssText = [
@@ -820,9 +820,24 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         #deck-metrics-strip .dk-item-label { order: var(--agy-order-label, 0); }
         #deck-metrics-strip .dk-item-k { order: var(--agy-order-value, 1); }
         #deck-metrics-strip .dk-item-pct { order: var(--agy-order-percent, 2); }
+
+        /* cyberlink fork: heartbeat on/off switch (agy-heartbeat bridge) */
+        #deck-metrics-strip .dk-hb { display: inline-flex; align-items: center; }
+        #deck-metrics-strip .dk-hb[hidden] { display: none; }
+        #deck-metrics-strip .dk-hb .dk-pill { cursor: pointer; padding: 3px 4px; }
+        #deck-metrics-strip .dk-hb .dk-pill:hover { background: var(--secondary, rgba(128, 128, 128, 0.12)); }
+        /* Muted rose: reads as "on" without the alarm-red glare. */
+        #deck-metrics-strip .dk-hb[data-hb-on="true"] .dk-svg { color: light-dark(#c0847f, #c99a95); }
+        #deck-metrics-strip .dk-hb[data-hb-on="false"] .dk-pill:hover .dk-svg { color: var(--foreground, #0a0a0c); }
       </style>
 
       ${childAnchor ? '<span class="dk-pill" data-el="childModel" hidden></span>' : ''}
+      ${childAnchor ? '' : `
+      <span class="dk-hb" data-el="grpHb" data-hb-on="false" hidden>
+        <button type="button" class="dk-pill" role="switch" aria-checked="false">
+          <svg class="dk-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        </button>
+      </span>`}
       <!-- Context Capsule + Popover -->
       <div class="dk-grp" data-el="grpCtx">
         <button type="button" class="dk-pill" aria-expanded="false">
@@ -874,6 +889,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
           </div>
         </div>
       </div>
+
 
       <!-- Merged Quota Capsule (5h + Weekly) + Popover -->
       <div class="dk-grp" data-el="grpQuota">
@@ -1078,6 +1094,37 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
     root._onResize = () => root._scheduleLayout?.();
     window.addEventListener('resize', root._onResize);
     root.querySelector('[data-el="rowCacheHit"]').addEventListener('mouseenter', () => root._refreshCacheTooltip?.());
+    // cyberlink fork: heartbeat on/off. A click queues a command for the sidecar
+    // (-> agy-heartbeat inbox); the icon flips at once and holds until
+    // state.json agrees (or 10s pass). Everything else lives in the sidebar panel.
+    const hbGrp = root.querySelector('[data-el="grpHb"]');
+    if (hbGrp) {
+      const hbBtn = hbGrp.querySelector('.dk-pill');
+      const hbOn = () => {
+        const hb = root._hbView, pending = root._hbPending;
+        if (!hb) return null;
+        if (pending && pending.convId === hb.convId && Date.now() < pending.until && pending.enabled !== hb.enabled) return pending.enabled;
+        root._hbPending = null;
+        return hb.enabled;
+      };
+      hbBtn.addEventListener('click', event => {
+        event.stopPropagation();
+        const hb = root._hbView, on = hbOn();
+        if (!hb || on === null) return;
+        root._hbPending = { convId: hb.convId, enabled: !on, until: Date.now() + 10_000 };
+        globalThis.__agyCapsuleDeck?.queueHeartbeat({ type: 'set', convId: hb.convId, enabled: !on });
+        root._renderHb();
+      });
+      root._renderHb = () => {
+        const on = hbOn();
+        hbGrp.hidden = on === null;
+        if (on === null) return;
+        hbGrp.dataset.hbOn = String(on);
+        hbBtn.setAttribute('aria-checked', String(on));
+        const title = on ? '顺延心跳：开（点击关闭）' : '顺延心跳：关（点击开启）';
+        if (hbBtn.title !== title) { hbBtn.title = title; hbBtn.setAttribute('aria-label', title); }
+      };
+    }
   }
 
   if (sideAnchor) {
@@ -1088,6 +1135,8 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
     footerLeft.appendChild(host);
   }
   const labels = presentation.apply(root, d.prefs);
+  root._hbView = childAnchor ? null : (d.heartbeat || null);
+  root._renderHb?.();
   const contextPill = root.querySelector('[data-el="grpCtx"] .dk-pill');
   const showPillCacheHit = (!childAnchor || !!sideFooter) && d.prefs?.showCacheHitInFooter === true
     && !d.contextEstimated && d.cache.contextTokens > 0 && Number.isFinite(d.cache.cachedIn);
@@ -1363,7 +1412,10 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
       return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
     };
     const children = Array.from(footerLeft.children);
-    const nativeChildren = children.slice(0, children.indexOf(host)).filter(el => visible(el) || el.classList.contains('dk-model-squeezed'));
+    // cyberlink fork: a native child squeezed to 0px by the strip itself must
+    // still count, or the layout thinks it fits and the model name never returns.
+    const nativeChildren = children.slice(0, children.indexOf(host)).filter(el => visible(el) || el.classList.contains('dk-model-squeezed')
+      || (getComputedStyle(el).display !== 'none' && !!el.querySelector('[data-testid="model-selector-trigger"]')));
     const modelTargets = nativeChildren.filter((c) => c.textContent && c.textContent.trim().length > 0 && !c.hasAttribute('data-deck-model-bubble') && !c.querySelector('[data-deck-model-bubble]'));
     const turbo = footer.querySelector('[data-testid="permissions-selector-trigger"]');
     if (root._turboTarget && root._turboTarget !== turbo) root._turboTarget.removeAttribute('data-deck-turbo-collapsed');
@@ -1675,6 +1727,7 @@ function toView(d) {
     turnSpeed: d.turnSpeed || null,
     turnQueue: d.turnQueue || null,
     turnMetrics: d.turnMetrics || null,
+    heartbeat: d.subagent ? null : (d.heartbeat || null),
     requestError: d.requestError || { kind: 'none' },
     cloudPaygo: d.cloudPaygo === true,
     hideQuota: d.hideQuota === true,
@@ -1782,6 +1835,8 @@ function installRuntime(owner, hash) {
   let disposed = false;
   const children = new Map();
   const childHosts = new Map();
+  // Chat-box heartbeat clicks, drained by the sidecar on its next readState.
+  let hbQueue = [], hbRev = 0;
   const removeMain = (footer, entry) => {
     entry.observer?.disconnect();
     footer.querySelector(':scope > [data-agy-capsule-main]')?._dispose?.();
@@ -1948,12 +2003,25 @@ function installRuntime(owner, hash) {
         modelConversationId: primaryMeta.modelConversationId,
         modelFamilies: primaryMeta.modelFamilies,
         effortSync,
+        heartbeatSync: hbQueue.length ? { rev: hbQueue[Math.min(hbQueue.length, 20) - 1].rev, cmds: hbQueue.slice(0, 20) } : null,
         contextEstimate: primaryMeta.contextEstimate,
         ...(opts?.includeQuota && { quotaSnapshot: quotas.read() }),
         conversationId: primaryEntry?.conversationId || '',
         loadedMain: !!primaryEntry?.data,
         panes: paneStates,
         hasKnownChildAnchor, subagentIds: [...ids], sideIds, loadedSubagentIds: [...children.keys()] };
+    },
+    queueHeartbeat(cmd) {
+      if (disposed || !cmd || typeof cmd !== 'object') return false;
+      hbQueue.push({ ...cmd, rev: ++hbRev });
+      if (hbQueue.length > 50) hbQueue.splice(0, hbQueue.length - 50);
+      return true;
+    },
+    ackHeartbeatSync(caller, rev) {
+      if (caller < owner) return 'superseded';
+      if (caller !== owner || disposed) return false;
+      hbQueue = hbQueue.filter(cmd => cmd.rev > rev);
+      return true;
     },
     ackEffortSync(caller, rev) {
       if (caller < owner) return 'superseded';
@@ -2215,6 +2283,13 @@ export function startDeckInjector(inspect, options = {}) {
           if (state.effortSync?.patch && typeof state.effortSync.patch === 'object') {
             try { options.onEffortSettingsPatch?.(state.effortSync.patch); } catch {}
             const acked = await run(`globalThis.__agyCapsuleDeck?.ackEffortSync(${owner},${Number(state.effortSync.rev) || 0})??false`);
+            if (acked === 'superseded') return await supersede();
+            if (stopped) break;
+          }
+          const hbCmds = Array.isArray(state.heartbeatSync?.cmds) ? state.heartbeatSync.cmds : [];
+          if (hbCmds.length) {
+            for (const cmd of hbCmds) { try { options.onHeartbeatCommand?.(cmd); } catch (error) { logOnce('heartbeat cmd: ' + error.message); } }
+            const acked = await run(`globalThis.__agyCapsuleDeck?.ackHeartbeatSync(${owner},${Number(state.heartbeatSync.rev) || 0})??false`);
             if (acked === 'superseded') return await supersede();
             if (stopped) break;
           }

@@ -40,6 +40,9 @@ async function installedRoot(sidecarDirectory, pluginsDirectory) {
   // Even a configured plugin directory cannot point back into a Git checkout
   // or use the sibling preferences directory as the install target.
   const canonical = await realpath(root);
+  // cyberlink fork: an upstream tarball would overwrite the heartbeat capsule.
+  // Update this install from the fork's git branch instead (see CYBERLINK_FORK).
+  if (await info(join(canonical, 'CYBERLINK_FORK'))) throw new UpdateError('notInstalled');
   const config = await realpath(join(homedir(), '.gemini', 'config')).catch(() => null);
   if (config && !relative(canonical, join(config, 'agy-capsule'))) throw new UpdateError('notInstalled');
   for (let path = canonical;; path = dirname(path)) {

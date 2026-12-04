@@ -1,0 +1,6 @@
+cyberlink fork of Lumidarin/agy-capsule (MIT): https://github.com/CyberMist123/agy-capsule
+Branch: cyberlink/composer-heartbeat.
+Adds the chat-box heartbeat switch (bridge to the separate agy-heartbeat plugin).
+The in-app one-click update is disabled while this file exists, because the
+upstream tarball would overwrite the fork. To take upstream changes: merge
+upstream main into the branch, then copy agy-capsule/ over the installed plugin.
