@@ -466,7 +466,8 @@ test('cache warning thresholds, cache indicator (icon/ring/bar) and queue warnin
   assert.equal(DEFAULT_SETTINGS.cacheWarnMin, 3);
   assert.equal(DEFAULT_SETTINGS.cacheColdMin, 4);
   assert.equal(DEFAULT_SETTINGS.cacheIndicator, 'icon');
-  assert.equal(DEFAULT_SETTINGS.showQueueWarnings, true);
+  // cyberlink fork: first-token wait alert is off by default (opt in from the sidebar).
+  assert.equal(DEFAULT_SETTINGS.showQueueWarnings, false);
   assert.equal(DEFAULT_SETTINGS.queueWarnSec, 30);
 
   const dir = mkdtempSync(join(tmpdir(), 'agy-cache-queue-'));
